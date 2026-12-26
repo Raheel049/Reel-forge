@@ -1,5 +1,6 @@
 import refreshTokenModel from "../../models/auth/refreshToken.js";
 import sessionModel from "../../models/auth/session.js";
+import { clearCookieOptions } from "../../utils/cookieOptions.js";
 
 export const getAllSession = async (req, res) => {
   try {
@@ -78,8 +79,8 @@ export const logoutAllDevice = async (req, res) => {
         user: req.user.id
        });
 
-       res.clearCookie("accessToken");
-       res.clearCookie("refreshToken");
+       res.clearCookie("accessToken", clearCookieOptions());
+       res.clearCookie("refreshToken", clearCookieOptions());
 
 
     return res.status(200).json({

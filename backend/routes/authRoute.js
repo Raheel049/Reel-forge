@@ -1,23 +1,25 @@
 import express from 'express'
-import { loginHandler, logoutHandler, forgetPassword, changePassword, refreshTokenHandler, signUpHandler, resendOtpHandler, verificationHandler, } from '../controllers/auth/auth.js';
+import { loginHandler, logoutHandler, forgetPassword, changePassword, refreshTokenHandler, signUpHandler, resendOtpHandler, verificationHandler, getMe, } from '../controllers/auth/auth.js';
 import passport from '../config/passport.js'
 import { googleLogin, githubLogin, youtubeCallbackController } from "../controllers/auth/socialAuth.js";
+import { authMiddleware } from '../middleware/middleware.js';
+import { authLimiter, otpLimiter } from '../middleware/rateLimiter.js';
 
 const authRoute = express.Router();
 
 authRoute.post('/signup', signUpHandler);
 
-authRoute.post('/login', loginHandler);
+authRoute.post('/login', authLimiter, loginHandler);
 
 authRoute.post('/refresh-token', refreshTokenHandler);
 
 authRoute.post('/logout', logoutHandler);
 
-authRoute.post('/resend-otp', resendOtpHandler);
+authRoute.post('/resend-otp', otpLimiter, resendOtpHandler);
 
-authRoute.post('/verify-otp', verificationHandler);
+authRoute.post('/verify-otp', otpLimiter, verificationHandler);
 
-authRoute.post("/forget-password", forgetPassword);
+authRoute.post("/forget-password", authLimiter, forgetPassword);
 
 authRoute.post("/change-password", changePassword);
 
@@ -35,7 +37,7 @@ authRoute.get(
 
   passport.authenticate("google", {
     session: false,
-    failureRedirect: "http://localhost:5173/login",
+    failureRedirect: `${(process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/+$/, "")}/login`,
   }),
 
   googleLogin
@@ -55,7 +57,7 @@ authRoute.get(
   "/github/callback",
   passport.authenticate("github", {
     session: false,
-    failureRedirect: "http://localhost:5173/login",
+    failureRedirect: `${(process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/+$/, "")}/login`,
 
   }),
   githubLogin
@@ -83,11 +85,12 @@ authRoute.get(
   "/youtube/callback",
   passport.authenticate("google-youtube", {
     session: false,
-    failureRedirect: "http://localhost:5173/login",
+    failureRedirect: `${(process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/+$/, "")}/login`,
   }),
   youtubeCallbackController
 );
 
+authRoute.get("/get-me",authMiddleware, getMe)
 
 
 // authRoute.get("/checkRequest", checkReq)

@@ -1,0 +1,32 @@
+services:
+  backend:
+    build: .
+    restart: always
+    env_file: .env
+    environment:
+      - NODE_ENV=production
+      - APP_PORT=3000
+    expose:
+      - "3000"
+    volumes:
+      - uploads:/app/uploads
+
+  caddy:
+    image: caddy:2-alpine
+    restart: always
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - DOMAIN=${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  uploads:
+  caddy_data:
+  caddy_config:

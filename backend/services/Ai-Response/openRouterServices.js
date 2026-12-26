@@ -17,7 +17,9 @@ export const askAI=async(messages,model)=>{
          }}
         )
         const content=response?.data?.choices?.[0]?.message?.content
-        // throw new Error("AI Return Empty Response");
+        if (!content) {
+            throw new Error("AI returned an empty response");
+        }
         return content
     } catch (error) {
         throw new Error(error.message);

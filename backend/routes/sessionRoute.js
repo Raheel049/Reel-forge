@@ -8,6 +8,6 @@ sessionRoute.get("/get-all-session",authMiddleware, getAllSession);
 
 sessionRoute.delete("/logout-device/:id",authMiddleware, logoutDevice);
 
-sessionRoute.delete("/logout-all-device", logoutAllDevice);
+sessionRoute.delete("/logout-all-device", authMiddleware, logoutAllDevice);
 
 export default sessionRoute

@@ -31,7 +31,10 @@ passport.use(
             provider: "google",
             googleId: profile.id,
             isVerified: true,
-            avatar: profile.photos?.[0]?.value || "",
+            avatar: {
+              url: profile.photos?.[0]?.value || "",
+              publicId: "",
+            },
           });
         }
 
@@ -72,7 +75,10 @@ passport.use(
             email,
             provider: "github",
             githubId: profile.id,
-            avatar: profile.photos?.[0]?.value || "",
+            avatar: {
+              url: profile.photos?.[0]?.value || "",
+              publicId: "",
+            },
             isVerified: true,
           });
         }
@@ -112,7 +118,10 @@ passport.use(
             provider: "google",
             googleId: profile.id,
             isVerified: true,
-            avatar: profile.photos?.[0]?.value || "",
+            avatar: {
+              url: profile.photos?.[0]?.value || "",
+              publicId: "",
+            },
           });
         }
 

@@ -1,6 +1,8 @@
-package-lock.json
 node_modules
 .env
-README.md
+uploads
+.freebuff
 .git
 .gitignore
+README.md
+AWS-DEPLOY.md

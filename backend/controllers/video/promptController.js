@@ -1,35 +1,42 @@
-import { generatePrompt } from "../../services/Ai-Response/promptService.js"
-import { generateVideo } from "../../services/Ai-Response/videosService.js"
+import { generatePrompt } from "../../services/Ai-Response/promptService.js";
+import { generateVideo } from "../../services/Ai-Response/videosService.js";
 
-export const generateVideoController=async(req,res)=>{
+export const generateVideoController = async (req, res) => {
     try {
-        const {topic,videoDuration,aspectRatio,videoStyle,genre}=req.body
+        const { topic, videoDuration, aspectRatio, videoStyle, genre } = req.body;
 
-        if(!topic||!videoDuration||!aspectRatio||!videoStyle||!genre){
+        if (!topic || !videoDuration || !aspectRatio || !videoStyle || !genre) {
             return res.status(400).json({
-                message:"Recquired Feilds are missing  ",
-                status:false,
-                data:null
-            })
+                message: "Required fields are missing",
+                status: false,
+                data: null,
+            });
         }
 
+        const { videoPrompt, negativePrompt, searchKeywords } =
+            await generatePrompt(req.body);
 
-        // const {videoPrompt}=await generatePrompt(req.body)
+        const videoData = await generateVideo(videoPrompt, {
+            duration: videoDuration,
+            aspectRatio,
+            searchKeywords,
+        });
 
-
-        const videoPrompt=`Generate a high-quality cinematic video that is exactly 2 seconds long.
-
-Scene: A majestic golden lion slowly walks through a lush green jungle during sunrise. Warm golden sunlight filters through the trees, creating dramatic rays of light. The camera smoothly tracks the lion from a low angle, capturing realistic fur movement, natural shadows, and atmospheric depth. The environment is vibrant with gentle wind moving the leaves and subtle particles in the air. Ultra-realistic, highly detailed, cinematic color grading, smooth motion, professional wildlife documentary style, 9:16 vertical aspect ratio.
-
-Duration: Exactly 2 seconds.`
-
-
-        const videoRes=await generateVideo(videoPrompt)
-
-
-
-
+        return res.status(200).json({
+            status: true,
+            message: "Video generated successfully",
+            data: {
+                videoPrompt,
+                negativePrompt,
+                searchKeywords,
+                video: videoData,
+            },
+        });
     } catch (error) {
-        console.log(error)
+        return res.status(502).json({
+            status: false,
+            message: error.message || "Video generation failed",
+            data: null,
+        });
     }
-}
+};

@@ -1,19 +1,24 @@
 import projectModel from "../../models/project/projectModel.js";
 import creditsModel from "../../models/subscription/credits.js";
 import userSubscription from "../../models/subscription/userSubscription.js";
+import { generateVideo as generateVideoFromAI } from "../../services/Ai-Response/videosService.js";
+import { generatePrompt } from "../../services/Ai-Response/promptService.js";
+
+const VIDEO_CREDITS = 10;
 
 export const generateVideo = async (req, res) => {
+  const { id } = req.params;
+  const userId = req.user.id;
+
+  let creditsReserved = false;
+  let project = null;
+
   try {
-
-    const { id } = req.params;
-
-    const userId = req.user.id;
-
     // ======================
     // Find Project
     // ======================
 
-    const project = await projectModel.findOne({
+    project = await projectModel.findOne({
       _id: id,
       owner: userId,
     });
@@ -64,85 +69,130 @@ export const generateVideo = async (req, res) => {
     }
 
     // ======================
-    // Credits
+    // Reserve Credits (atomic)
     // ======================
 
-    const credits = await creditsModel.findOne({
-      userId: userId,
-    });
+    const credits = await creditsModel.findOneAndUpdate(
+      { userId: userId, remainingCredits: { $gte: VIDEO_CREDITS } },
+      {
+        $inc: {
+          remainingCredits: -VIDEO_CREDITS,
+          usedCredits: VIDEO_CREDITS,
+        },
+      },
+      { new: true }
+    );
 
-    if (!credits || credits.remainingCredits < 10) {
+    if (!credits) {
       return res.status(400).json({
         status: false,
         message: "Not enough credits",
       });
     }
 
-    // ======================
-    // Processing
-    // ======================
+    creditsReserved = true;
 
     project.status = "processing";
-
     await project.save();
 
     // ======================
-    // AI Placeholder
+    // Video Generation
+    // (free path: stock clips + FFmpeg; set VIDEO_PROVIDER=fal to use fal.ai)
     // ======================
 
-    /*
-        const aiResponse =
-            await generateVideoFromAI(project.prompt);
-    */
+    const duration = project.duration || 15;
+    const aspectRatio = process.env.VIDEO_ASPECT_RATIO || "9:16";
 
-    // Fake Delay
+    // Ask Gemini for a clean prompt and stock search keywords.
+    // If Gemini fails, fall back to the raw project idea.
+    let videoPrompt = project.prompt;
+    let searchKeywords = [];
 
-    await new Promise(resolve =>
-        setTimeout(resolve,3000)
-    );
+    try {
+      const idea = project.title && project.title !== project.prompt
+        ? `${project.title}. ${project.prompt}`
+        : project.prompt;
 
-    // ======================
-    // Dummy Video
-    // ======================
+      const promptData = await generatePrompt({
+        topic: idea,
+        videoDuration: duration,
+        aspectRatio,
+        videoStyle: "cinematic",
+        genre: "general",
+      });
+
+      if (promptData?.videoPrompt) {
+        videoPrompt = promptData.videoPrompt;
+      }
+      if (Array.isArray(promptData?.searchKeywords)) {
+        searchKeywords = promptData.searchKeywords;
+      }
+    } catch (promptError) {
+      console.log("Prompt generation failed, using project text:", promptError.message);
+    }
+
+    const aiData = await generateVideoFromAI(videoPrompt, {
+        duration,
+        aspectRatio,
+        searchKeywords,
+    });
+
+    const videoUrl = aiData?.video?.url || aiData?.video_url || aiData?.url;
+
+    if (!videoUrl) {
+      throw new Error("AI did not return a video URL");
+    }
 
     project.video = {
-      url: "https://demo-video.mp4",
-      publicId: "demo-video",
+      url: videoUrl,
+      publicId: aiData?.video?.file_name || "",
     };
 
-    project.duration = 30;
+    if (aiData?.duration) {
+      project.duration = aiData.duration;
+    }
 
     project.status = "completed";
-
-    project.creditsUsed = 10;
+    project.creditsUsed = VIDEO_CREDITS;
 
     await project.save();
-
-    // ======================
-    // Deduct Credits
-    // ======================
-
-    credits.remainingCredits -= 10;
-
-    credits.usedCredits += 10;
-
-    await credits.save();
-
-    // ======================
 
     return res.status(200).json({
       status: true,
       message: "Video generated successfully",
       data: project,
     });
-
   } catch (error) {
+    // Refund credits and mark the project failed
+    if (creditsReserved) {
+      try {
+        await creditsModel.updateOne(
+          { userId },
+          {
+            $inc: {
+              remainingCredits: VIDEO_CREDITS,
+              usedCredits: -VIDEO_CREDITS,
+            },
+          }
+        );
+      } catch (refundError) {
+        console.log("Credit refund failed:", refundError.message);
+      }
+    }
 
-    return res.status(500).json({
+    if (project && project.status === "processing") {
+      try {
+        project.status = "failed";
+        await project.save();
+      } catch (saveError) {
+        console.log("Project status update failed:", saveError.message);
+      }
+    }
+
+    return res.status(502).json({
       status: false,
-      message: error.message,
+      message: error.message || "Video generation failed",
       data: null,
     });
-
   }
 };

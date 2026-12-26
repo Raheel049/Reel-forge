@@ -1,6 +1,7 @@
 import refreshTokenModel from '../../models/auth/refreshToken.js'
 import { createSession } from '../../utils/createSession.js';
 import { generateAccessToken, generateRefreshToken } from '../../utils/generateToken.js';
+import { cookieOptions } from '../../utils/cookieOptions.js';
 
 export const googleLogin = async (req, res) => {
     try {
@@ -20,21 +21,11 @@ export const googleLogin = async (req, res) => {
 
       await createSession(user, refreshToken, req)
   
-      res.cookie("accessToken", accessToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "lax",
-        maxAge: 15 * 60 * 1000,
-      });
+      res.cookie("accessToken", accessToken, cookieOptions(15 * 60 * 1000));
   
-      res.cookie("refreshToken", refreshToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "lax",
-        maxAge: 30 * 24 * 60 * 60 * 1000,
-      });
+      res.cookie("refreshToken", refreshToken, cookieOptions(30 * 24 * 60 * 60 * 1000));
   
-      return res.redirect("http://localhost:5173/");
+      return res.redirect(`${process.env.FRONTEND_URL || "http://localhost:5173"}/dashboard`);
   
     } catch (error) {
   
@@ -65,30 +56,11 @@ export const googleLogin = async (req, res) => {
   
       await createSession(user, refreshToken, req);
       
-      res.cookie("accessToken", accessToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "lax",
-        maxAge: 15 * 60 * 1000,
-      });
+      res.cookie("accessToken", accessToken, cookieOptions(15 * 60 * 1000));
   
-      res.cookie("refreshToken", refreshToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "lax",
-        maxAge: 30 * 24 * 60 * 60 * 1000,
-      });
+      res.cookie("refreshToken", refreshToken, cookieOptions(30 * 24 * 60 * 60 * 1000));
   
-      return res.status(200).json({
-        message: "GitHub Login Successful",
-        status: true,
-        data: {
-          id: user._id,
-          name: user.name,
-          email: user.email,
-          provider: user.provider,
-        },
-      });
+      return res.redirect(`${process.env.FRONTEND_URL || "http://localhost:5173"}/dashboard`);
   
     } catch (error) {
   

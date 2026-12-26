@@ -1,4 +1,6 @@
 import express from 'express';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import './config/env.js'
 import { dbConnect } from './config/db.js';
 import authRoute from './routes/authRoute.js';
@@ -18,27 +20,51 @@ import { startNgrok } from './config/ngrok.js';
 
 const app = express()
 
+// Behind a reverse proxy (Caddy/Nginx/ALB), read the real client IP
+// from X-Forwarded-For. Rate limiting needs this to work correctly.
+app.set('trust proxy', 1)
+
 const port = process.env.APP_PORT || 5000
 
 
 
 
 app.use(cors({
-  origin: "http://localhost:5173", // React app
+  origin: process.env.FRONTEND_URL || "http://localhost:5173", // React app
   credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
 }));
+
+// app.options('*', cors());
+
 app.use(passport.initialize())
 app.use(cookieParser());
 app.use(express.json())
 app.use(express.urlencoded({extended:true}))
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+// Serve generated videos and other local uploads.
+app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 
-dbConnect()
-subscriptionExpiryJob()
-otpExpiryJob()
 
-
+// On Vercel (serverless) the app handles requests without startServer(),
+// so make sure the database is connected before every request.
+app.use(async (req, res, next) => {
+  try {
+    await dbConnect();
+    next();
+  } catch (error) {
+    console.error("Database connection failed:", error.message || error);
+    res.status(500).json({
+      status: false,
+      message: "Database connection failed",
+      data: null,
+    });
+  }
+});
 
 app.use('/api/auth',authRoute);
 app.use('/api/session', sessionRoute);
@@ -55,11 +81,30 @@ app.get('/start', (req, res) => {
     res.send("Reel Forge Backend is running successfully!");
 });
 
-app.listen(port, async () => {console.log(`server running on port ${port}`);
-if (process.env.NODE_ENV !== "production") {
-  await startNgrok();
+const startServer = async () => {
+  try {
+    // Connect to MongoDB first. Do not start jobs or the server on a failed DB.
+    await dbConnect();
+    subscriptionExpiryJob();
+    otpExpiryJob();
+
+    app.listen(port, async () => {
+      console.log(`server running on port ${port}`);
+      if (process.env.NODE_ENV !== "production") {
+        await startNgrok();
+      }
+    });
+  } catch (error) {
+    console.error("Failed to start server:", error.message || error);
+    process.exit(1);
+  }
+};
+
+// Vercel runs this file as a serverless function. Do not call app.listen(),
+// start cron jobs, or start ngrok there.
+if (!process.env.VERCEL) {
+  startServer();
 }
-}); 
 
 export default app
 

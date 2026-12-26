@@ -12,6 +12,7 @@ import { createSession } from "../../utils/createSession.js";
 import refreshTokenModel from "../../models/auth/refreshToken.js";
 import { createFreeSubscription } from "../../services/subscription/subscriptionServices.js";
 import otpModel from '../../models/auth/otpSchema.js'
+import { cookieOptions, clearCookieOptions } from '../../utils/cookieOptions.js'
 
 
 
@@ -46,12 +47,7 @@ export const signUpHandler = async (req, res) => {
 
     // console.log(userObj);
 
-    const user = await userModel.create(userObj);
-
-    await createFreeSubscription(user._id);
-
-
-
+    const OTP = uuidv4().slice(0, 6);
 
     const transporter = nodemailer.createTransport({
       service: "gmail",
@@ -64,9 +60,7 @@ export const signUpHandler = async (req, res) => {
       },
     });
 
-    const OTP = uuidv4().slice(0, 6);
-    // console.log(OTP);
-
+    // Send the OTP email first. If email fails, no user is created.
     await transporter.sendMail({
       from: process.env.EMAIL,
       to: email,
@@ -96,13 +90,36 @@ export const signUpHandler = async (req, res) => {
         `,
     });
 
-    const OTPObj = {
-      email: email,
-      otp: OTP,
-      expiresAt: new Date(Date.now() + 10 * 60 * 1000)
-    };
+    let user = null;
 
-    await otpModel.create(OTPObj);
+    try {
+      user = await userModel.create(userObj);
+      await createFreeSubscription(user._id);
+
+      const OTPObj = {
+        email: email,
+        otp: OTP,
+        expiresAt: new Date(Date.now() + 10 * 60 * 1000)
+      };
+
+      await otpModel.create(OTPObj);
+    } catch (setupError) {
+      // Roll back so no half-created user stays in the database.
+      if (user) {
+        await userModel.deleteOne({ _id: user._id }).catch(() => {});
+      }
+      await otpModel.deleteMany({ email }).catch(() => {});
+
+      if (setupError.code === 11000) {
+        return res.status(409).json({
+          message: "User already exists",
+          status: false,
+          data: null,
+        });
+      }
+
+      throw setupError;
+    }
 
     const resData = {
       name,
@@ -116,6 +133,13 @@ export const signUpHandler = async (req, res) => {
       data: resData,
     });
   } catch (error) {
+    if (error.code === 11000) {
+      return res.status(409).json({
+        message: "User already exists",
+        status: false,
+        data: null,
+      });
+    }
     return res.status(500).json({
       message: error.message || "Internal server error",
       status: false,
@@ -148,6 +172,14 @@ export const loginHandler = async (req, res) => {
       });
     }
 
+    if (!user.password) {
+      return res.status(401).json({
+        message: "This account uses Google or GitHub login. Please sign in with that provider.",
+        status: false,
+        data: null,
+      });
+    }
+
     if(!user.isVerified){
       return res.status(404).json({
         message: "Unverified email and password please verify your email first",
@@ -155,9 +187,6 @@ export const loginHandler = async (req, res) => {
         data: null,
       });
     }
-
-   
-
 
     const comparePassword = await bcrypt.compare(password, user.password);
 
@@ -171,9 +200,6 @@ export const loginHandler = async (req, res) => {
 
     const accessToken = generateAccessToken(user._id);
 
-    console.log(accessToken,"accessToken")
-
-
     const refreshToken = generateRefreshToken(user._id);
 
     await refreshTokenModel.create({
@@ -185,19 +211,9 @@ export const loginHandler = async (req, res) => {
     // Create Session
     await createSession(user, refreshToken, req);
 
-    res.cookie("accessToken", accessToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: 15 * 60 * 1000,
-    });
+    res.cookie("accessToken", accessToken, cookieOptions(15 * 60 * 1000));
 
-    res.cookie("refreshToken", refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: 30 * 24 * 60 * 60 * 1000,
-    });
+    res.cookie("refreshToken", refreshToken, cookieOptions(30 * 24 * 60 * 60 * 1000));
 
     return res.status(200).json({
       message: "Login Successfully",
@@ -258,20 +274,17 @@ export const refreshTokenHandler = async (req, res) => {
 
     const accessToken = generateAccessToken(decoded.id);
 
-    res.cookie("accessToken", accessToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: 15 * 60 * 1000,
-    });
+    res.cookie("accessToken", accessToken, cookieOptions(15 * 60 * 1000));
 
     return res.status(200).json({
       message: "Access token refreshed",
       status: true,
     });
   } catch (error) {
-    return res.status(500).json({
-      message: error.message || "Internal server error",
+    // Expired ya invalid refresh token = 401, taake frontend logout kar de
+    const isTokenError = error.name === "TokenExpiredError" || error.name === "JsonWebTokenError";
+    return res.status(isTokenError ? 401 : 500).json({
+      message: isTokenError ? "Refresh token expired or invalid" : (error.message || "Internal server error"),
       status: false,
       data: null,
     });
@@ -295,9 +308,9 @@ export const logoutHandler = async (req, res) => {
 
     
 
-    res.clearCookie("accessToken");
+    res.clearCookie("accessToken", clearCookieOptions());
 
-    res.clearCookie("refreshToken");
+    res.clearCookie("refreshToken", clearCookieOptions());
 
     return res.status(200).json({
       message: "Logout Successfully",
@@ -322,7 +335,9 @@ export const verificationHandler = async (req, res) => {
       });
     }
 
+
     const isExists = await otpModel.findOne({ email, isUsed: false }).sort({ createdAt: -1 });
+
 
       
 
@@ -334,16 +349,18 @@ export const verificationHandler = async (req, res) => {
       });
     }
 
+    console.log("otp api hits")
+
     if (isExists.otp !== otp) {
-      return response.status(401).json({
+      return res.status(401).json({
         message: "You have entered wrong OTP",
         data: null,
-        status: true,
+        status: false,
       });
     }
 
     if(new Date(isExists.expiresAt).getTime() <= Date.now()){
-      return response.status(401).json({
+      return res.status(401).json({
         message: "You OTP has expired",
         data: null,
         status: false,
@@ -381,6 +398,14 @@ export const resendOtpHandler = async (req, res) => {
 
 
         const user = await userModel.findOne({ email });
+
+        if (!user) {
+          return res.status(404).json({
+            message: "User not found",
+            status: false,
+            data: null,
+          });
+        }
 
         if(user.isVerified==true){
           return res.status(400).json({
@@ -487,13 +512,15 @@ export const forgetPassword = async (req, res) => {
       });
     }
 
+    const resetSecret = process.env.RESET_TOKEN_SECRET || process.env.ACCESS_TOKEN_SECRET;
+
     const token = jwt.sign(
       { id: user._id, email: email },
-      process.env.PRIVATE_KEY,
+      resetSecret,
       { expiresIn: "15m" }
     );
 
-    const FE_URL = `http://${process.env.FE_URL}?token=${token}`;
+    const FE_URL = `${process.env.FRONTEND_URL || "http://localhost:5173"}/reset-password?token=${token}`;
 
     const transporter = nodemailer.createTransport({
       service: "Gmail",
@@ -536,14 +563,6 @@ export const changePassword = async (req, res) => {
   try {
     const { password, confirmPassword,token } = req.body;
 
-    console.log(password,confirmPassword)
-
-    // console.log(req.query)
-
-
-    // const { token } = req.query;
-    console.log(token)
-
     if (!password || !confirmPassword || !token) {
       return res.status(400).json({
         message: "Required fields are missing",
@@ -559,7 +578,18 @@ export const changePassword = async (req, res) => {
         status: false,
       });
     }
-    const verifyToken = await jwt.verify(token, process.env.PRIVATE_KEY);
+    const resetSecret = process.env.RESET_TOKEN_SECRET || process.env.ACCESS_TOKEN_SECRET;
+
+    let verifyToken;
+    try {
+      verifyToken = jwt.verify(token, resetSecret);
+    } catch (error) {
+      return res.status(401).json({
+        message: "Invalid or expired reset token",
+        data: null,
+        status: false,
+      });
+    }
 
     if (!verifyToken) {
       return res.status(401).json({
@@ -586,6 +616,23 @@ export const changePassword = async (req, res) => {
     });
   }
 };
+
+
+export const getMe = async (req, res) => {
+  try {
+    const user = await userModel.findById(req.user.id).select("-password -otp");
+    if(!user){
+      return res.status(401).json({ status: false, message: 'Unauthorized' });
+    }
+    return res.status(200).json({status: true, user})
+  } catch (error) {
+    return res.status(500).json({
+      message: error.message || "Internal server error",
+      status: false,
+      data: null,
+    });
+  }
+}
 
 
 // export const checkReq = (req, res) => {

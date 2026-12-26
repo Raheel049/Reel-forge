@@ -4,7 +4,15 @@ import uploadToCloudinary from "../../utils/uploadToCloudinary.js";
 export const getProfile = async (req, res) => {
     try {
         const userId = req.user.id
-        const user = await userModel.findOne({_id: userId});
+        const user = await userModel.findOne({_id: userId}).select("-password");
+
+        if (!user) {
+            return res.status(404).json({
+                message: "User data not found",
+                data: null,
+                status: false
+            })
+        }
         
         res.status(200).json({
             message: "Profile found",
@@ -46,8 +54,8 @@ export const updateProfile = async (req, res) => {
 
         const user = await userModel.findByIdAndUpdate({_id:userId, isDeleted: false},updateData,{
             new : true,
-            runValidator: true,
-        } );
+            runValidators: true,
+        } ).select("-password");
 
         if(!user){
             return res.status(404).json({
