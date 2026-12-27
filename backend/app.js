@@ -29,8 +29,15 @@ const port = process.env.APP_PORT || 5000
 
 
 
+// Allow one or more frontend origins (comma separated).
+// Remove trailing slashes: browsers send Origin without a trailing slash.
+const allowedOrigins = (process.env.FRONTEND_URL || "http://localhost:5173")
+  .split(',')
+  .map((origin) => origin.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
 app.use(cors({
-  origin: process.env.FRONTEND_URL || "http://localhost:5173", // React app
+  origin: allowedOrigins,
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
